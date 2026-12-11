@@ -96,3 +96,7 @@ node --test daemon/test extension/test
 ```
 
 `daemon/test/cli.test.js` runs the setup CLI and hook script as real processes in a throwaway HOME, with fake `claude` and `launchctl` on PATH, so tests never touch your real setup. `extension/test` drives the extension against a stand-in for the VS Code API (`fake-vscode.js`) and a pretend daemon (`fake-daemon.js`), and runs the webview scripts against a stub DOM (`fake-dom.js`). Mermaid is bundled in `extension/media/vendor/` (see its README to update it).
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). The bundled Mermaid is MIT too: see `extension/media/vendor/mermaid-LICENSE`.
