@@ -140,6 +140,7 @@ export class GitHubSync {
     this.queues = new Map();   // project id -> tail of its promise chain (pushes and pulls run one at a time)
     this.info = new Map();     // project id -> { synced_at, error }
     this.labelled = new Set(); // repos whose labels exist
+    this.issuesOn = new Map(); // repo -> whether it has Issues switched on (a repo can track PRs without them)
     this.commitDates = new Map(); // "<repo>:<sha>" -> committer date of that commit (never changes)
     this.behind = new Map();   // "<base sha>..<head sha>" -> commits the PR branch is behind its base
     store.onCardEvent((ev) => this.onCardEvent(ev));
@@ -220,10 +221,27 @@ export class GitHubSync {
     this.labelled.add(repo);
   }
 
+  // Whether the repo has Issues switched on. Forks often have them off; such a repo still syncs its PRs and merge
+  // order, and its cards stay local. If GitHub cannot be asked, assume Issues are on, as before.
+  async hasIssues(repo) {
+    if (!this.issuesOn.has(repo)) {
+      let on = true;
+      try { on = (await this.gh(['api', `repos/${repo}`, '-q', '.has_issues'])).trim() !== 'false'; } catch { return true; }
+      this.issuesOn.set(repo, on);
+    }
+    return this.issuesOn.get(repo);
+  }
+
   async pull(projectId) {
     const p = this.store.getProject(projectId);
     if (!p?.github) return;
     const repo = p.github;
+    if (await this.hasIssues(repo)) await this.pullIssues(projectId, repo);
+    await this.pullPrs(projectId, repo);
+    this.setInfo(projectId, { synced_at: new Date().toISOString() });
+  }
+
+  async pullIssues(projectId, repo) {
     const open = JSON.parse(await this.gh(['issue', 'list', '--repo', repo, '--state', 'open', '--limit', '500', '--json', 'number,title,body,state,labels,url']));
     const openNums = new Set(open.map((i) => i.number));
     for (const issue of open) this.applyIssue(projectId, issue);
@@ -235,8 +253,6 @@ export class GitHubSync {
       if (issue) this.applyIssue(projectId, issue);
       else this.store.moveCard(c.id, 'done', { source: 'github' });
     }
-    await this.pullPrs(projectId, repo);
-    this.setInfo(projectId, { synced_at: new Date().toISOString() });
   }
 
   async pullPrs(projectId, repo) {
@@ -346,6 +362,7 @@ export class GitHubSync {
 
   async createIssue(card) {
     const p = this.store.getProject(card.project_id);
+    if (!(await this.hasIssues(p.github))) return; // nowhere to put it: the card stays local
     const args = ['issue', 'create', '--repo', p.github, '--title', card.title, '--body', card.body || ''];
     if (LABELS[card.col]) args.push('--label', LABELS[card.col]);
     const out = await this.gh(args);
