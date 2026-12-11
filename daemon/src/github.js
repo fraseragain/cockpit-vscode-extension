@@ -79,10 +79,11 @@ function latestWithDependencies(nodes, id, parentsOf) {
 }
 
 // One repo's merge order. Drafts are left out. A PR whose base branch is another open PR's branch (a stacked PR)
-// comes after that PR; `after` is that PR's number.
+// comes after that PR; `after` is that PR's number. A PR from a fork is never a base: its branch lives in the fork,
+// so one opened from a fork's main must not look like the PR that everything into main is stacked on.
 export function mergeOrder(prs) {
   const open = prs.filter((p) => p.status !== 'draft' && p.status !== 'closed');
-  const byHead = new Map(open.map((p) => [p.head, p]));
+  const byHead = new Map(open.filter((p) => !p.fork).map((p) => [p.head, p]));
   const parent = new Map();
   for (const p of open) { const par = byHead.get(p.base); if (par && par.number !== p.number) parent.set(p.number, par.number); }
   return latestWithDependencies(open, (p) => p.number, (p) => (parent.has(p.number) ? [parent.get(p.number)] : []))
@@ -256,12 +257,12 @@ export class GitHubSync {
   }
 
   async pullPrs(projectId, repo) {
-    const prs = JSON.parse(await this.gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,title,body,url,headRefName,headRefOid,baseRefName,createdAt,updatedAt,author,isDraft,closingIssuesReferences,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup']));
+    const prs = JSON.parse(await this.gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,title,body,url,headRefName,headRefOid,baseRefName,isCrossRepository,createdAt,updatedAt,author,isDraft,closingIssuesReferences,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup']));
     await this.measureBehind(repo, prs);
     await this.lastCommitDates(repo, prs);
     const openPrs = new Set(prs.map((pr) => pr.number));
     const summary = prs.map((pr) => ({
-      number: pr.number, title: String(pr.title || '').slice(0, 300), url: pr.url, head: pr.headRefName, base: pr.baseRefName,
+      number: pr.number, title: String(pr.title || '').slice(0, 300), url: pr.url, head: pr.headRefName, base: pr.baseRefName, fork: !!pr.isCrossRepository,
       created_at: pr.createdAt, updated_at: pr.updatedAt || pr.createdAt, last_commit_at: pr.lastCommitAt || null, author: pr.author?.login || '', status: prStatus(pr), behind_by: pr.behindBy ?? null, depends_on: dependsOn(pr.body, repo)
     }));
     this.setInfo(projectId, { merge_order: mergeOrder(summary), drafts: summary.filter((p) => p.status === 'draft').length });

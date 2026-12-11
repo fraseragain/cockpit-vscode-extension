@@ -60,9 +60,9 @@ function fakeGh() {
     issues.set(n, { number: n, title, body: '', state, labels: labels.map((name) => ({ name })), url: `https://github.com/acme/widgets/issues/${n}` });
     return n;
   };
-  const addPr = (title, { branch = 'feature', closes = [], draft = false } = {}) => {
+  const addPr = (title, { branch = 'feature', closes = [], draft = false, fork = false } = {}) => {
     const n = next++;
-    prs.set(n, { number: n, title, body: '', state: 'OPEN', url: `https://github.com/acme/widgets/pull/${n}`, headRefName: branch, headRefOid: `head${n}`, baseRefName: 'main', isDraft: draft, closingIssuesReferences: closes.map((number) => ({ number })) });
+    prs.set(n, { number: n, title, body: '', state: 'OPEN', url: `https://github.com/acme/widgets/pull/${n}`, headRefName: branch, headRefOid: `head${n}`, baseRefName: 'main', isCrossRepository: fork, isDraft: draft, closingIssuesReferences: closes.map((number) => ({ number })) });
     return n;
   };
   return { gh, issues, prs, calls, add, addPr, behindBy, commitDates, repo };
@@ -333,6 +333,16 @@ test('merge order: newest first, each PR right after the PR it is stacked on', (
   assert.equal(order.find((p) => p.number === 2).after, 5);
   assert.equal(order.find((p) => p.number === 6).after, null);
   assert.ok(!order.some((p) => p.number === 4), 'drafts left out');
+});
+
+test('a PR from a fork named main is not the base of every PR into main', async () => {
+  const { project, fake, sync } = setup();
+  await sync.connect(project.id);
+  fake.addPr('Outside contribution', { branch: 'main', fork: true });
+  fake.addPr('Our fix', { branch: 'fix' });
+  await sync.syncNow(project.id);
+  const order = sync.status(project.id).merge_order;
+  assert.deepEqual(order.map((p) => [p.title, p.after]).sort(), [['Our fix', null], ['Outside contribution', null]]);
 });
 
 test('a pull records the merge order', async () => {
