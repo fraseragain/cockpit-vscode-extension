@@ -79,10 +79,11 @@ function latestWithDependencies(nodes, id, parentsOf) {
 }
 
 // One repo's merge order. Drafts are left out. A PR whose base branch is another open PR's branch (a stacked PR)
-// comes after that PR; `after` is that PR's number.
+// comes after that PR; `after` is that PR's number. A PR from a fork is never a base: its branch lives in the fork,
+// so one opened from a fork's main must not look like the PR that everything into main is stacked on.
 export function mergeOrder(prs) {
   const open = prs.filter((p) => p.status !== 'draft' && p.status !== 'closed');
-  const byHead = new Map(open.map((p) => [p.head, p]));
+  const byHead = new Map(open.filter((p) => !p.fork).map((p) => [p.head, p]));
   const parent = new Map();
   for (const p of open) { const par = byHead.get(p.base); if (par && par.number !== p.number) parent.set(p.number, par.number); }
   return latestWithDependencies(open, (p) => p.number, (p) => (parent.has(p.number) ? [parent.get(p.number)] : []))
@@ -140,6 +141,7 @@ export class GitHubSync {
     this.queues = new Map();   // project id -> tail of its promise chain (pushes and pulls run one at a time)
     this.info = new Map();     // project id -> { synced_at, error }
     this.labelled = new Set(); // repos whose labels exist
+    this.issuesOn = new Map(); // repo -> whether it has Issues switched on (a repo can track PRs without them)
     this.commitDates = new Map(); // "<repo>:<sha>" -> committer date of that commit (never changes)
     this.behind = new Map();   // "<base sha>..<head sha>" -> commits the PR branch is behind its base
     store.onCardEvent((ev) => this.onCardEvent(ev));
@@ -220,10 +222,27 @@ export class GitHubSync {
     this.labelled.add(repo);
   }
 
+  // Whether the repo has Issues switched on. Forks often have them off; such a repo still syncs its PRs and merge
+  // order, and its cards stay local. If GitHub cannot be asked, assume Issues are on, as before.
+  async hasIssues(repo) {
+    if (!this.issuesOn.has(repo)) {
+      let on = true;
+      try { on = (await this.gh(['api', `repos/${repo}`, '-q', '.has_issues'])).trim() !== 'false'; } catch { return true; }
+      this.issuesOn.set(repo, on);
+    }
+    return this.issuesOn.get(repo);
+  }
+
   async pull(projectId) {
     const p = this.store.getProject(projectId);
     if (!p?.github) return;
     const repo = p.github;
+    if (await this.hasIssues(repo)) await this.pullIssues(projectId, repo);
+    await this.pullPrs(projectId, repo);
+    this.setInfo(projectId, { synced_at: new Date().toISOString() });
+  }
+
+  async pullIssues(projectId, repo) {
     const open = JSON.parse(await this.gh(['issue', 'list', '--repo', repo, '--state', 'open', '--limit', '500', '--json', 'number,title,body,state,labels,url']));
     const openNums = new Set(open.map((i) => i.number));
     for (const issue of open) this.applyIssue(projectId, issue);
@@ -235,17 +254,15 @@ export class GitHubSync {
       if (issue) this.applyIssue(projectId, issue);
       else this.store.moveCard(c.id, 'done', { source: 'github' });
     }
-    await this.pullPrs(projectId, repo);
-    this.setInfo(projectId, { synced_at: new Date().toISOString() });
   }
 
   async pullPrs(projectId, repo) {
-    const prs = JSON.parse(await this.gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,title,body,url,headRefName,headRefOid,baseRefName,createdAt,updatedAt,author,isDraft,closingIssuesReferences,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup']));
+    const prs = JSON.parse(await this.gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,title,body,url,headRefName,headRefOid,baseRefName,isCrossRepository,createdAt,updatedAt,author,isDraft,closingIssuesReferences,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup']));
     await this.measureBehind(repo, prs);
     await this.lastCommitDates(repo, prs);
     const openPrs = new Set(prs.map((pr) => pr.number));
     const summary = prs.map((pr) => ({
-      number: pr.number, title: String(pr.title || '').slice(0, 300), url: pr.url, head: pr.headRefName, base: pr.baseRefName,
+      number: pr.number, title: String(pr.title || '').slice(0, 300), url: pr.url, head: pr.headRefName, base: pr.baseRefName, fork: !!pr.isCrossRepository,
       created_at: pr.createdAt, updated_at: pr.updatedAt || pr.createdAt, last_commit_at: pr.lastCommitAt || null, author: pr.author?.login || '', status: prStatus(pr), behind_by: pr.behindBy ?? null, depends_on: dependsOn(pr.body, repo)
     }));
     this.setInfo(projectId, { merge_order: mergeOrder(summary), drafts: summary.filter((p) => p.status === 'draft').length });
@@ -346,6 +363,7 @@ export class GitHubSync {
 
   async createIssue(card) {
     const p = this.store.getProject(card.project_id);
+    if (!(await this.hasIssues(p.github))) return; // nowhere to put it: the card stays local
     const args = ['issue', 'create', '--repo', p.github, '--title', card.title, '--body', card.body || ''];
     if (LABELS[card.col]) args.push('--label', LABELS[card.col]);
     const out = await this.gh(args);

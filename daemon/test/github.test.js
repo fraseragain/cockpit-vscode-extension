@@ -14,6 +14,7 @@ function fakeGh() {
   const commitDates = new Map(); // head sha -> committer date
   let next = 1;
   const calls = [];
+  const repo = { hasIssues: true }; // a fork often has Issues switched off
   const flag = (args, name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   const gh = async (args) => {
     calls.push(args);
@@ -22,6 +23,7 @@ function fakeGh() {
     if (a === 'label') return '';
     if (a === 'api') {
       const route = args[1];
+      if (/^repos\/[\w.-]+\/[\w.-]+$/.test(route)) return `${repo.hasIssues}\n`;
       if (/\/branches\//.test(route)) return 'tipsha\n';
       const c = /\/commits\/(.+)$/.exec(route);
       if (c) { if (!commitDates.has(c[1])) throw new Error('no such commit'); return commitDates.get(c[1]) + '\n'; }
@@ -31,6 +33,7 @@ function fakeGh() {
     }
     if (a === 'pr' && b === 'list') return JSON.stringify([...prs.values()].filter((p) => p.state === 'OPEN'));
     if (a !== 'issue') throw new Error(`unexpected gh ${args.join(' ')}`);
+    if (!repo.hasIssues) throw new Error('the repository has disabled issues');
     if (b === 'list') return JSON.stringify([...issues.values()].filter((i) => i.state === 'OPEN'));
     if (b === 'create') {
       const n = next++;
@@ -57,12 +60,12 @@ function fakeGh() {
     issues.set(n, { number: n, title, body: '', state, labels: labels.map((name) => ({ name })), url: `https://github.com/acme/widgets/issues/${n}` });
     return n;
   };
-  const addPr = (title, { branch = 'feature', closes = [], draft = false } = {}) => {
+  const addPr = (title, { branch = 'feature', closes = [], draft = false, fork = false } = {}) => {
     const n = next++;
-    prs.set(n, { number: n, title, body: '', state: 'OPEN', url: `https://github.com/acme/widgets/pull/${n}`, headRefName: branch, headRefOid: `head${n}`, baseRefName: 'main', isDraft: draft, closingIssuesReferences: closes.map((number) => ({ number })) });
+    prs.set(n, { number: n, title, body: '', state: 'OPEN', url: `https://github.com/acme/widgets/pull/${n}`, headRefName: branch, headRefOid: `head${n}`, baseRefName: 'main', isCrossRepository: fork, isDraft: draft, closingIssuesReferences: closes.map((number) => ({ number })) });
     return n;
   };
-  return { gh, issues, prs, calls, add, addPr, behindBy, commitDates };
+  return { gh, issues, prs, calls, add, addPr, behindBy, commitDates, repo };
 }
 
 function setup() {
@@ -100,6 +103,29 @@ test('connecting imports open issues and pushes local cards', async () => {
   assert.equal(store.getCard(finished.id).gh_issue, null, 'done cards stay local');
   assert.equal(sync.status(project.id).error, null);
   assert.ok(sync.status(project.id).synced_at);
+});
+
+test('a repo with Issues switched off still syncs its PRs, and its cards stay local', async () => {
+  const { store, project, fake, sync, settle } = setup();
+  fake.repo.hasIssues = false;
+  const local = store.addCard({ project_id: project.id, title: 'Merge then tag' });
+  fake.addPr('Backport');
+
+  const p = await sync.connect(project.id);
+  assert.equal(p.github, 'acme/widgets');
+  assert.equal(sync.status(project.id).error, null);
+  assert.deepEqual(sync.status(project.id).merge_order.map((x) => x.title), ['Backport']);
+  assert.ok(!fake.calls.some((c) => c[0] === 'issue'), 'no issue calls at all');
+  assert.equal(store.getCard(local.id).gh_issue, null);
+
+  // New cards and moves stay local too, and nothing is left waiting to be sent.
+  const added = store.addCard({ project_id: project.id, title: 'Notify validators' });
+  store.moveCard(added.id, 'review');
+  await settle();
+  assert.equal(store.getCard(added.id).gh_issue, null);
+  assert.equal(sync.status(project.id).push_error, null);
+  assert.equal(store.outboxList(project.id).length, 0);
+  assert.equal(fake.calls.filter((c) => c[0] === 'api' && c[1] === 'repos/acme/widgets').length, 1, 'asked once');
 });
 
 test('board moves update labels and issue state', async () => {
@@ -307,6 +333,16 @@ test('merge order: newest first, each PR right after the PR it is stacked on', (
   assert.equal(order.find((p) => p.number === 2).after, 5);
   assert.equal(order.find((p) => p.number === 6).after, null);
   assert.ok(!order.some((p) => p.number === 4), 'drafts left out');
+});
+
+test('a PR from a fork named main is not the base of every PR into main', async () => {
+  const { project, fake, sync } = setup();
+  await sync.connect(project.id);
+  fake.addPr('Outside contribution', { branch: 'main', fork: true });
+  fake.addPr('Our fix', { branch: 'fix' });
+  await sync.syncNow(project.id);
+  const order = sync.status(project.id).merge_order;
+  assert.deepEqual(order.map((p) => [p.title, p.after]).sort(), [['Our fix', null], ['Outside contribution', null]]);
 });
 
 test('a pull records the merge order', async () => {
