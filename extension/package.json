@@ -1,0 +1,236 @@
+{
+  "name": "cockpit",
+  "displayName": "Cockpit",
+  "description": "Board, agent status, architecture and screens for every project, beside the Claude Code panel.",
+  "version": "0.1.0",
+  "publisher": "fraseragain",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.110.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "cockpitBoard",
+          "title": "Board",
+          "icon": "media/icon.svg"
+        },
+        {
+          "id": "cockpitMerge",
+          "title": "Merge order",
+          "icon": "media/icon.svg"
+        }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "cockpitSide",
+          "title": "Cockpit",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "cockpitBoard": [
+        {
+          "type": "webview",
+          "id": "cockpit.board",
+          "name": "Board"
+        }
+      ],
+      "cockpitSide": [
+        {
+          "type": "webview",
+          "id": "cockpit.context",
+          "name": "Architecture / Screens"
+        },
+        {
+          "type": "webview",
+          "id": "cockpit.agents",
+          "name": "Agents"
+        }
+      ],
+      "cockpitMerge": [
+        {
+          "type": "webview",
+          "id": "cockpit.merge",
+          "name": "Merge order"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "cockpit.setupLayout",
+        "title": "Cockpit: Set up layout"
+      },
+      {
+        "command": "cockpit.applyLayout",
+        "title": "Cockpit: Lay out this window"
+      },
+      {
+        "command": "cockpit.showBoard",
+        "title": "Cockpit: Show board"
+      },
+      {
+        "command": "cockpit.showMergeOrder",
+        "title": "Cockpit: Show merge order"
+      },
+      {
+        "command": "cockpit.addRepo",
+        "title": "Cockpit: Add this repo"
+      },
+      {
+        "command": "cockpit.switchProject",
+        "title": "Cockpit: Switch project"
+      },
+      {
+        "command": "cockpit.nextNeedingYou",
+        "title": "Cockpit: Go to the next project that needs you"
+      },
+      {
+        "command": "cockpit.toggleContext",
+        "title": "Cockpit: Toggle Architecture / Screens"
+      },
+      {
+        "command": "cockpit.cleanupWorktrees",
+        "title": "Cockpit: Clean up finished worktrees"
+      },
+      {
+        "command": "cockpit.useGithubIssues",
+        "title": "Cockpit: Drive this board from GitHub issues"
+      },
+      {
+        "command": "cockpit.stopGithubIssues",
+        "title": "Cockpit: Stop following GitHub issues"
+      },
+      {
+        "command": "cockpit.syncGithub",
+        "title": "Cockpit: Sync with GitHub now"
+      },
+      {
+        "command": "cockpit.showStateInTabs",
+        "title": "Cockpit: Show \"Needs you\" in tab titles"
+      },
+      {
+        "command": "cockpit.refresh",
+        "title": "Cockpit: Refresh"
+      },
+      {
+        "command": "cockpit.chooseBoardProjects",
+        "title": "Cockpit: Choose projects shown on this board"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "cockpit.switchProject",
+        "key": "ctrl+alt+1",
+        "mac": "ctrl+alt+1",
+        "args": 1
+      },
+      {
+        "command": "cockpit.switchProject",
+        "key": "ctrl+alt+2",
+        "mac": "ctrl+alt+2",
+        "args": 2
+      },
+      {
+        "command": "cockpit.switchProject",
+        "key": "ctrl+alt+3",
+        "mac": "ctrl+alt+3",
+        "args": 3
+      },
+      {
+        "command": "cockpit.switchProject",
+        "key": "ctrl+alt+4",
+        "mac": "ctrl+alt+4",
+        "args": 4
+      },
+      {
+        "command": "cockpit.switchProject",
+        "key": "ctrl+alt+5",
+        "mac": "ctrl+alt+5",
+        "args": 5
+      },
+      {
+        "command": "cockpit.switchProject",
+        "key": "ctrl+alt+6",
+        "mac": "ctrl+alt+6",
+        "args": 6
+      },
+      {
+        "command": "cockpit.switchProject",
+        "key": "ctrl+alt+7",
+        "mac": "ctrl+alt+7",
+        "args": 7
+      },
+      {
+        "command": "cockpit.switchProject",
+        "key": "ctrl+alt+8",
+        "mac": "ctrl+alt+8",
+        "args": 8
+      },
+      {
+        "command": "cockpit.switchProject",
+        "key": "ctrl+alt+9",
+        "mac": "ctrl+alt+9",
+        "args": 9
+      },
+      {
+        "command": "cockpit.nextNeedingYou",
+        "key": "ctrl+alt+n"
+      },
+      {
+        "command": "cockpit.toggleContext",
+        "key": "ctrl+alt+a"
+      },
+      {
+        "command": "cockpit.showBoard",
+        "key": "ctrl+alt+b"
+      }
+    ],
+    "configuration": {
+      "title": "Cockpit",
+      "properties": {
+        "cockpit.home": {
+          "type": "string",
+          "default": "~/.cockpit",
+          "description": "Folder holding the daemon's config.json."
+        },
+        "cockpit.vscodeApp": {
+          "type": "string",
+          "default": "Visual Studio Code",
+          "description": "macOS app name used to bring a project's window forward."
+        },
+        "cockpit.autoLayout": {
+          "type": "string",
+          "enum": [
+            "allWindows",
+            "cockpitRepos",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Lay out every window that has a folder open, once per folder.",
+            "Only lay out windows whose repo has been added to Cockpit.",
+            "Never lay out windows automatically; use the board's Layout button."
+          ],
+          "default": "allWindows",
+          "description": "When Cockpit sets up the board / Claude / terminal layout in a window by itself."
+        },
+        "cockpit.terminalPosition": {
+          "type": "string",
+          "enum": [
+            "right",
+            "below"
+          ],
+          "default": "right",
+          "description": "Where Cockpit's layout puts the terminal relative to Claude in the editor area."
+        }
+      }
+    }
+  }
+}

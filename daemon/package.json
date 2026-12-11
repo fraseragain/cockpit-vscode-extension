@@ -1,0 +1,13 @@
+{
+  "name": "cockpit-daemon",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local state service for Cockpit: board, status, sessions, Claude Code hooks and an MCP server for agents.",
+  "type": "module",
+  "bin": { "cockpitd": "bin/cockpitd.js" },
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node bin/cockpitd.js",
+    "test": "node --test test/*.test.js"
+  }
+}
