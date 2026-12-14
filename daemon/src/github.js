@@ -269,9 +269,20 @@ export class GitHubSync {
     for (const pr of prs) this.applyPr(projectId, pr);
     // PR-only cards whose PR was merged or closed are done. Linked cards follow their issue instead.
     for (const c of this.store.listCards(projectId)) {
-      if (!c.gh_pr || openPrs.has(c.gh_pr)) continue;
-      if (c.gh_pr_status !== 'closed') this.store.updateCard(c.id, { gh_pr_status: 'closed' });
+      if (!c.gh_pr || openPrs.has(c.gh_pr) || c.gh_pr_status === 'closed') continue;
+      // A PR missing from the list is not proof it closed (the list has missed open PRs): ask for it directly.
+      if (await this.prIsOpen(repo, c.gh_pr)) continue;
+      this.store.updateCard(c.id, { gh_pr_status: 'closed' });
       if (!c.gh_issue && c.col !== 'done') this.store.moveCard(c.id, 'done', { source: 'github' });
+    }
+  }
+
+  // Whether one PR is still open. If the answer cannot be had, the PR is treated as open, so nothing is closed on a guess.
+  async prIsOpen(repo, number) {
+    try {
+      return JSON.parse(await this.gh(['pr', 'view', String(number), '--repo', repo, '--json', 'state'])).state === 'OPEN';
+    } catch {
+      return true;
     }
   }
 
@@ -320,6 +331,9 @@ export class GitHubSync {
     const fields = { gh_pr: pr.number, gh_pr_url: pr.url, gh_pr_draft: draft, gh_pr_status: status, gh_pr_behind: behind };
     const known = this.store.cardForPr(projectId, pr.number);
     if (known) {
+      // The sync marked this card closed while its PR is open (a list that missed it): bring it back to Review.
+      // A card the user moved keeps its column, because only the sync sets the status to closed.
+      if (known.gh_pr_status === 'closed' && known.col === 'done' && !known.gh_issue) this.store.moveCard(known.id, 'review', { source: 'github' });
       if (known.gh_pr_url !== pr.url || known.gh_pr_draft !== draft || known.gh_pr_status !== status || known.gh_pr_behind !== behind) this.store.updateCard(known.id, fields);
       if (!known.gh_issue && known.title !== String(pr.title).slice(0, 300)) this.store.updateCard(known.id, { title: String(pr.title).slice(0, 300) }, { source: 'github' });
       return;

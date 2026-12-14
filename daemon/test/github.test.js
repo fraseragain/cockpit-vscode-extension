@@ -31,7 +31,12 @@ function fakeGh() {
       if (m) return String(behindBy.get(m[1]) ?? 0) + '\n';
       throw new Error(`unexpected gh api ${route}`);
     }
-    if (a === 'pr' && b === 'list') return JSON.stringify([...prs.values()].filter((p) => p.state === 'OPEN'));
+    if (a === 'pr' && b === 'list') return JSON.stringify([...prs.values()].filter((p) => p.state === 'OPEN' && !repo.listMisses?.has(p.number)));
+    if (a === 'pr' && b === 'view') {
+      const pr = prs.get(Number(args[2]));
+      if (!pr || repo.viewFails) throw new Error('could not read the PR');
+      return JSON.stringify({ state: pr.state });
+    }
     if (a !== 'issue') throw new Error(`unexpected gh ${args.join(' ')}`);
     if (!repo.hasIssues) throw new Error('the repository has disabled issues');
     if (b === 'list') return JSON.stringify([...issues.values()].filter((i) => i.state === 'OPEN'));
@@ -518,4 +523,39 @@ test('gh failures are reported as 502, bad input as 400', async () => {
   await assert.rejects(sync.connect(project.id, 'not a repo'), (e) => e.status === 400);
   sync.gh = async () => { throw Object.assign(new Error('gh: not logged in'), { status: 502 }); };
   await assert.rejects(sync.connect(project.id, 'acme/widgets'), (e) => e.status === 502);
+});
+
+test('an open PR that a list misses is not closed, and a card closed that way comes back', async () => {
+  const { store, project, fake, sync } = setup();
+  await sync.connect(project.id);
+  const pr = fake.addPr('Bump deps');
+  await sync.syncNow(project.id);
+  const card = store.cardForPr(project.id, pr);
+  assert.equal(card.col, 'review');
+
+  // The list leaves out an open PR: the card stays, because the PR itself says it is open.
+  fake.repo.listMisses = new Set([pr]);
+  await sync.syncNow(project.id);
+  assert.equal(store.getCard(card.id).col, 'review');
+  assert.notEqual(store.getCard(card.id).gh_pr_status, 'closed');
+
+  // If GitHub cannot be asked, nothing is closed on a guess.
+  fake.repo.viewFails = true;
+  await sync.syncNow(project.id);
+  assert.equal(store.getCard(card.id).col, 'review');
+  fake.repo.listMisses = new Set();
+  fake.repo.viewFails = false;
+
+  // A card an earlier sync closed while its PR was open goes back to Review.
+  store.updateCard(card.id, { gh_pr_status: 'closed' });
+  store.moveCard(card.id, 'done', { source: 'github' });
+  await sync.syncNow(project.id);
+  assert.equal(store.getCard(card.id).col, 'review');
+  assert.equal(store.getCard(card.id).gh_pr_status, 'ready');
+
+  // Merged for real: done, once.
+  fake.prs.get(pr).state = 'MERGED';
+  await sync.syncNow(project.id);
+  assert.equal(store.getCard(card.id).col, 'done');
+  assert.equal(store.getCard(card.id).gh_pr_status, 'closed');
 });
